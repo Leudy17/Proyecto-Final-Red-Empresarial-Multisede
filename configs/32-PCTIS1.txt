@@ -1,0 +1,3 @@
+set pcname PCTIS1
+ip dhcp
+save

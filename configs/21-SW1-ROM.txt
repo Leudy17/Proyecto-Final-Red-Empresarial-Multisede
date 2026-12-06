@@ -1,0 +1,236 @@
+!======================================================================
+!   EIMY TECH RD  -  PROYECTO FINAL TI-203 (ENSA / CCNA 3)
+!   Equipo desarrollado por Leudy Abreu y Equipo
+!======================================================================
+!   Equipo    : SW1-ROM
+!   Rol       : Switch 1 de La Romana (recibe el cable del router)
+!   Imagen    : Cisco IOL (NO la 'Cisco IOL L2'), imagen L2-ADVENTERPRISEK9-M-15.2-IRON-20151103.bin
+!   Nodo      : 256 MB de RAM, 1 CPU, 2 portgroups Ethernet (8 puertos), 0 portgroups Serial
+!----------------------------------------------------------------------
+!   Cables    : Et0/0 -> R-ROM Et0/1   [Troncal (subinterfaces)]
+!               Et0/1 y Et0/2 (2 cables) -> SW2-ROM Et0/1 y Et0/2 (2 cables)   [Po1 LACP]
+!----------------------------------------------------------------------
+!   Orden     : Pegar bloque por bloque, esperando 1-2 segundos entre cada uno.
+!======================================================================
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 1: Seguridad base, AAA/RADIUS, SSHv2, Gestion y SNMPv3
+! (Pegar desde SW1-ROM> y esperar 2 segundos a que genere las llaves RSA [OK])
+! ------------------------------------------------------------------------------
+enable
+configure terminal
+hostname SW1-ROM
+ip domain-name eimytech.com.do
+no ip domain-lookup
+service timestamps debug datetime msec localtime
+service timestamps log datetime msec localtime
+service password-encryption
+clock timezone AST -4
+enable secret <CLAVE_ENABLE>
+username admin privilege 15 secret <CLAVE_ADMIN>
+security passwords min-length 10
+login block-for 120 attempts 3 within 60
+aaa new-model
+radius server RADIUS-HQ
+ address ipv4 172.16.24.14 auth-port 1812 acct-port 1813
+ key <CLAVE_RADIUS>
+exit
+aaa authentication login default group radius local
+aaa authentication login CON-LOCAL local
+aaa accounting exec default start-stop group radius
+ip radius source-interface Vlan99
+no ip http server
+no ip http secure-server
+ip access-list standard ACL-VTY
+ permit 172.16.23.0 0.0.0.255
+ permit 172.16.24.64 0.0.0.31
+ permit 172.16.46.0 0.0.0.255
+ permit 172.16.47.0 0.0.0.31
+ permit 172.16.49.128 0.0.0.31
+ permit 172.16.49.160 0.0.0.15
+ permit 172.16.250.0 0.0.0.7
+ permit host 172.16.24.15
+ deny any log
+exit
+banner motd $
+ACCESO RESTRINGIDO. Equipo de Eimy Tech RD. El acceso no autorizado esta prohibido y es monitoreado.
+$
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication CON-LOCAL
+line vty 0 4
+ exec-timeout 5 0
+ logging synchronous
+ transport input ssh
+ access-class ACL-VTY in
+exit
+ntp server 172.16.24.15
+logging host 172.16.24.15
+logging trap informational
+logging source-interface Vlan99
+logging buffered 16384
+snmp-server view V-ALL iso included
+snmp-server group G-NOC v3 priv read V-ALL
+snmp-server user noc G-NOC v3 auth sha <CLAVE_SNMP_AUTH> priv aes 128 <CLAVE_SNMP_PRIV>
+snmp-server host 172.16.24.15 version 3 priv noc
+snmp-server enable traps config
+snmp-server location SW1-ROM
+snmp-server contact ti@eimytech.com.do
+cdp run
+lldp run
+archive
+ path tftp://172.16.24.15/SW1-ROM-
+ write-memory
+ time-period 1440
+exit
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+crypto key generate rsa modulus 2048
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 2: Capa 2, VLANs, DHCP Snooping, Dynamic ARP Inspection y SVI Gestion
+! (Pegar en SW1-ROM(config)# y esperar 1 segundo antes del Bloque 3)
+! ------------------------------------------------------------------------------
+no ip routing
+vtp mode transparent
+spanning-tree mode rapid-pvst
+spanning-tree pathcost method long
+spanning-tree vlan 10,20,30,99,666,999 priority 4096
+vlan 10
+ name OFICINA-GENERAL
+vlan 20
+ name VENTAS
+vlan 30
+ name TI
+vlan 99
+ name GESTION
+vlan 666
+ name PARKING-SIN-USO
+vlan 999
+ name NATIVA-NO-USADA
+exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,20,30
+no ip dhcp snooping information option
+ip arp inspection vlan 10,20,30
+ip arp inspection validate src-mac dst-mac ip
+errdisable recovery cause psecure-violation
+errdisable recovery cause bpduguard
+errdisable recovery interval 120
+interface Vlan99
+ description Gestion-SW1-ROM
+ ip address 172.16.49.162 255.255.255.240
+ no shutdown
+exit
+ip default-gateway 172.16.49.161
+ntp source Vlan99
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 3: Enlaces Troncales, Puertos de Acceso y Guardado
+! (Pegar en SW1-ROM(config)#)
+! ------------------------------------------------------------------------------
+interface Ethernet0/0
+ description Trunk-a-R-ROM
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,20,30,99
+ switchport nonegotiate
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+interface Port-channel1
+ description EtherChannel-LACP-SW1-SW2
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,20,30,99
+ switchport nonegotiate
+interface Ethernet0/1
+ description Miembro-Po1-LACP
+ channel-group 1 mode active
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,20,30,99
+ switchport nonegotiate
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+interface Ethernet0/2
+ description Miembro-Po1-LACP
+ channel-group 1 mode active
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,20,30,99
+ switchport nonegotiate
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+interface Ethernet0/3
+ description PC-OFICINA-ROM-1
+ switchport mode access
+ switchport access vlan 10
+ switchport nonegotiate
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security violation shutdown
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ ip dhcp snooping limit rate 15
+ ip arp inspection limit rate 30
+ no shutdown
+interface Ethernet1/0
+ description PC-VENTAS-ROM-1
+ switchport mode access
+ switchport access vlan 20
+ switchport nonegotiate
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security violation shutdown
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ ip dhcp snooping limit rate 15
+ ip arp inspection limit rate 30
+ no shutdown
+interface Port-channel1
+ ip dhcp snooping trust
+ ip arp inspection trust
+interface Ethernet1/1
+ description SIN-USO
+ switchport mode access
+ switchport access vlan 666
+ shutdown
+interface Ethernet1/2
+ description SIN-USO
+ switchport mode access
+ switchport access vlan 666
+ shutdown
+interface Ethernet1/3
+ description SIN-USO
+ switchport mode access
+ switchport access vlan 666
+ shutdown
+end
+write memory
+
+
+! ==============================================================================
+! PROTOCOLO DE VERIFICACION Y PRUEBAS DE SUSTENTACION (EJECUTAR EN SW1-ROM#)
+! ==============================================================================
+
+! 1. Estado de interfaces, protocolos y servicios
+show etherchannel summary
+show vlan brief
+show interfaces trunk
+show port-security
+show ip dhcp snooping
+show ip interface brief

@@ -1,0 +1,114 @@
+# ==============================================================================
+# SERVIDOR: SRV-DC2 (Correo, RADIUS, NFS, Syslog, NTP, TFTP) - Eimy Tech RD
+# Interfaz corporativa: ens3 (172.16.24.13, .14, .15 /26) | Gateway: 172.16.24.1
+# Interfaz temporal Internet: ens4 (conectada a Cloud-NAT durante instalación)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# INDICACIONES PREVIAS (EVE-NG y SSH desde PowerShell)
+# 1. Conectar ens4 (e1) de SRV-DC2 a Cloud-NAT mientras el nodo esté apagado.
+# 2. Encender SRV-DC2, ejecutar "ip -br a" para ver la IP DHCP de ens4 (ej. .148).
+# 3. En PowerShell limpiar huella previa y conectar:
+#    ssh-keygen -R 192.168.19.148
+#    ssh user@192.168.19.148
+# ------------------------------------------------------------------------------
+
+# === BLOQUE 1: Liberar apt y configurar Correo (postfix + dovecot en .13) ===
+sudo systemctl stop unattended-upgrades
+sudo killall -9 unattended-upgr apt apt-get dpkg 2>/dev/null; true
+sudo rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/cache/apt/archives/lock
+sudo dpkg --configure -a
+sudo apt -o Acquire::ForceIPv4=true update
+sudo DEBIAN_FRONTEND=noninteractive apt -o Acquire::ForceIPv4=true install -y -o Dpkg::Options::="--force-confold" postfix dovecot-imapd mailutils
+
+sudo postconf -e "myhostname = mail.eimytech.com.do"
+sudo postconf -e "mydomain = eimytech.com.do"
+sudo postconf -e "myorigin = \$mydomain"
+sudo postconf -e "inet_interfaces = 172.16.24.13, 127.0.0.1"
+sudo postconf -e "mydestination = \$myhostname, localhost.\$mydomain, localhost, \$mydomain"
+sudo postconf -e "mynetworks = 127.0.0.0/8 172.16.0.0/16"
+sudo postconf -e "home_mailbox = Maildir/"
+sudo sed -i 's|^#listen = \*|listen = 172.16.24.13, 127.0.0.1|' /etc/dovecot/dovecot.conf
+sudo sed -i 's|^mail_location =.*|mail_location = maildir:~/Maildir|' /etc/dovecot/conf.d/10-mail.conf
+sudo systemctl enable --now postfix dovecot && sudo systemctl restart postfix dovecot
+
+# === BLOQUE 2: Configurar RADIUS y NFS (freeradius + nfs-kernel-server en .14) ===
+sudo DEBIAN_FRONTEND=noninteractive apt -o Acquire::ForceIPv4=true install -y -o Dpkg::Options::="--force-confold" freeradius nfs-kernel-server
+
+sudo tee -a /etc/freeradius/3.0/clients.conf > /dev/null <<'EOF'
+
+client eimytech_red {
+  ipaddr = 172.16.0.0/16
+  secret = <CLAVE_RADIUS_SRV>
+}
+client eimytech_mgmt {
+  ipaddr = 10.0.0.0/8
+  secret = <CLAVE_RADIUS_SRV>
+}
+EOF
+sudo sed -i '1i admin Cleartext-Password := "<CLAVE_RADIUS_SRV>"\n\tService-Type = Administrative-User,\n\tcisco-avpair = "shell:priv-lvl=15"\n' /etc/freeradius/3.0/users
+
+sudo mkdir -p /srv/nfs/eimytech && sudo chown nobody:nogroup /srv/nfs/eimytech && sudo chmod 777 /srv/nfs/eimytech
+echo "/srv/nfs/eimytech 172.16.0.0/16(rw,sync,no_subtree_check)" | sudo tee /etc/exports > /dev/null
+sudo exportfs -ra
+sudo systemctl enable --now freeradius nfs-kernel-server && sudo systemctl restart freeradius nfs-kernel-server
+
+# === BLOQUE 3: Configurar Syslog, NTP y TFTP (rsyslog + chrony + tftpd-hpa en .15) ===
+sudo DEBIAN_FRONTEND=noninteractive apt -o Acquire::ForceIPv4=true install -y -o Dpkg::Options::="--force-confold" rsyslog chrony tftpd-hpa
+
+sudo mkdir -p /var/log/remote && sudo chown syslog:adm /var/log/remote
+sudo tee /etc/rsyslog.d/10-cisco.conf > /dev/null <<'EOF'
+module(load="imudp")
+input(type="imudp" port="514")
+module(load="imtcp")
+input(type="imtcp" port="514")
+$template CiscoLogs,"/var/log/remote/%FROMHOST-IP%.log"
+if $fromhost-ip != '127.0.0.1' then -?CiscoLogs
+& stop
+EOF
+
+grep -qxF 'allow 172.16.0.0/16' /etc/chrony/chrony.conf || printf '\nallow 172.16.0.0/16\nlocal stratum 10\n' | sudo tee -a /etc/chrony/chrony.conf > /dev/null
+
+sudo tee /etc/default/tftpd-hpa > /dev/null <<'EOF'
+TFTP_USERNAME="tftp"
+TFTP_DIRECTORY="/srv/tftp"
+TFTP_ADDRESS="172.16.24.15:69"
+TFTP_OPTIONS="--secure --create"
+EOF
+sudo mkdir -p /srv/tftp && sudo chown tftp:tftp /srv/tftp
+sudo systemctl enable --now rsyslog chrony tftpd-hpa && sudo systemctl restart rsyslog chrony tftpd-hpa
+
+# === BLOQUE 4: Cierre de red corporativa (retirar ens4 / Cloud-NAT) ===
+sudo rm -f /etc/netplan/*.yaml
+sudo tee /etc/netplan/01-red.yaml > /dev/null <<'EOF'
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    ens3:
+      dhcp4: false
+      addresses:
+        - 172.16.24.13/26
+        - 172.16.24.14/26
+        - 172.16.24.15/26
+      routes:
+        - to: 0.0.0.0/0
+          via: 172.16.24.1
+      nameservers:
+        addresses: [172.16.24.10]
+        search: [eimytech.com.do]
+EOF
+sudo chmod 600 /etc/netplan/01-red.yaml
+sudo netplan apply
+sudo ip addr flush dev ens4 && sudo ip link set ens4 down
+
+# ------------------------------------------------------------------------------
+# VALIDACIÓN FINAL Y DESCONEXIÓN EN EVE-NG (en consola local de SRV-DC2):
+# 1. Verificar interfaces, servicios y ping a SRV-DC1:
+#    ip -br a && ping -c 2 172.16.24.10
+#    sudo systemctl is-active postfix dovecot freeradius nfs-kernel-server rsyslog chrony tftpd-hpa
+# 2. Apagar servidor:
+#    sudo poweroff
+# 3. En EVE-NG (si sale bloqueado, pulsar F5 o Bloquear -> Desbloquear),
+#    hacer clic derecho en el cable SRV-DC2(e1) <-> Cloud-NAT -> Delete y Start.
+# ------------------------------------------------------------------------------

@@ -1,0 +1,3 @@
+set pcname PCVNT1
+ip dhcp
+save

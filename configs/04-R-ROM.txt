@@ -1,0 +1,346 @@
+!======================================================================
+!   EIMY TECH RD  -  PROYECTO FINAL TI-203 (ENSA / CCNA 3)
+!   Equipo desarrollado por Leudy Abreu y Equipo
+!======================================================================
+!   Equipo    : R-ROM
+!   Rol       : Router de La Romana (sede pequeña, sin switches de distribución)
+!   Imagen    : Cisco IOL, imagen L3-ADVENTERPRISEK9-M-15.4-2T.bin
+!   Nodo      : 256 MB de RAM, 1 CPU, 1 portgroups Ethernet (4 puertos), 0 portgroups Serial
+!----------------------------------------------------------------------
+!   Cables    : Et0/0 -> R-ISP Et0/2   [130.0.0.12/30]
+!               Et0/1 -> SW1-ROM Et0/0   [Troncal (subinterfaces)]
+!----------------------------------------------------------------------
+!   Orden     : Pegar bloque por bloque, esperando 1-2 segundos entre cada uno.
+!======================================================================
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 1: Seguridad base, AAA/RADIUS, SSHv2, Gestion y SNMPv3
+! (Pegar desde R-ROM> y esperar 2 segundos a que genere las llaves RSA [OK])
+! ------------------------------------------------------------------------------
+enable
+configure terminal
+hostname R-ROM
+ip domain-name eimytech.com.do
+no ip domain-lookup
+service timestamps debug datetime msec localtime
+service timestamps log datetime msec localtime
+service password-encryption
+clock timezone AST -4
+enable secret <CLAVE_ENABLE>
+username admin privilege 15 secret <CLAVE_ADMIN>
+security passwords min-length 10
+login block-for 120 attempts 3 within 60
+aaa new-model
+radius server RADIUS-HQ
+ address ipv4 172.16.24.14 auth-port 1812 acct-port 1813
+ key <CLAVE_RADIUS>
+exit
+aaa authentication login default group radius local
+aaa authentication login CON-LOCAL local
+aaa accounting exec default start-stop group radius
+ip radius source-interface Loopback0
+no ip http server
+no ip http secure-server
+ip access-list standard ACL-VTY
+ permit 172.16.23.0 0.0.0.255
+ permit 172.16.24.64 0.0.0.31
+ permit 172.16.46.0 0.0.0.255
+ permit 172.16.47.0 0.0.0.31
+ permit 172.16.49.128 0.0.0.31
+ permit 172.16.49.160 0.0.0.15
+ permit 172.16.250.0 0.0.0.7
+ permit host 172.16.24.15
+ deny any log
+exit
+banner motd $
+ACCESO RESTRINGIDO. Equipo de Eimy Tech RD. El acceso no autorizado esta prohibido y es monitoreado.
+$
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication CON-LOCAL
+line vty 0 4
+ exec-timeout 5 0
+ logging synchronous
+ transport input ssh
+ access-class ACL-VTY in
+exit
+ntp server 172.16.24.15
+logging host 172.16.24.15
+logging trap informational
+logging source-interface Loopback0
+logging buffered 16384
+snmp-server view V-ALL iso included
+snmp-server group G-NOC v3 priv read V-ALL
+snmp-server user noc G-NOC v3 auth sha <CLAVE_SNMP_AUTH> priv aes 128 <CLAVE_SNMP_PRIV>
+snmp-server host 172.16.24.15 version 3 priv noc
+snmp-server enable traps config
+snmp-server location R-ROM
+snmp-server contact ti@eimytech.com.do
+cdp run
+lldp run
+archive
+ path tftp://172.16.24.15/R-ROM-
+ write-memory
+ time-period 1440
+exit
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+crypto key generate rsa modulus 2048
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 2: QoS Jerarquico WAN e IPsec (ISAKMP + Transform-Set + Profile)
+! (Pegar en R-ROM(config)# y esperar 1 segundo antes del Bloque 3)
+! ------------------------------------------------------------------------------
+class-map match-all CM-VOZ
+ match dscp ef
+class-map match-all CM-SENAL
+ match dscp cs3
+class-map match-all CM-CRITICO
+ match dscp af31
+policy-map PM-WAN-HIJA
+ class CM-VOZ
+  priority percent 30
+ class CM-SENAL
+  bandwidth percent 5
+ class CM-CRITICO
+  bandwidth percent 25
+ class class-default
+  fair-queue
+exit
+policy-map PM-WAN-PADRE
+ class class-default
+  shape average 10000000
+  service-policy PM-WAN-HIJA
+exit
+crypto isakmp policy 10
+ encryption aes 256
+ hash sha256
+ authentication pre-share
+ group 14
+ lifetime 86400
+exit
+crypto isakmp key <PSK_ROM> address 130.0.0.2
+crypto ipsec transform-set TS-AES256-SHA256 esp-aes 256 esp-sha256-hmac
+ mode transport
+exit
+crypto ipsec profile IPSEC-PROF
+ set transform-set TS-AES256-SHA256
+exit
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 3: Interfaces, Subinterfaces RoaS, Tunel GRE, OSPF y NAT
+! (Pegar en R-ROM(config)# y esperar 1 segundo antes del Bloque 4)
+! ------------------------------------------------------------------------------
+interface Loopback0
+ ip address 3.3.3.1 255.255.255.255
+interface Ethernet0/0
+ description WAN-a-R-ISP
+ ip address 130.0.0.14 255.255.255.252
+ ip nat outside
+ ip access-group ACL-INTERNET-IN in
+ no cdp enable
+ service-policy output PM-WAN-PADRE
+ no shutdown
+interface Ethernet0/1
+ description Trunk-a-SW1-La-Romana
+ no ip address
+ no shutdown
+interface Ethernet0/1.10
+ description Oficina General
+ encapsulation dot1Q 10
+ ip address 172.16.48.1 255.255.255.0
+ ip nat inside
+ ip access-group ACL-VLAN10-IN in
+interface Ethernet0/1.20
+ description Ventas
+ encapsulation dot1Q 20
+ ip address 172.16.49.1 255.255.255.128
+ ip nat inside
+ ip access-group ACL-VLAN20-IN in
+interface Ethernet0/1.30
+ description Tecnologia (TI)
+ encapsulation dot1Q 30
+ ip address 172.16.49.129 255.255.255.224
+ ip nat inside
+ ip access-group ACL-VLAN30-IN in
+interface Ethernet0/1.99
+ description Gestion
+ encapsulation dot1Q 99
+ ip address 172.16.49.161 255.255.255.240
+ ip nat inside
+ ip access-group ACL-VLAN99-IN in
+interface Ethernet0/1.999
+ description VLAN-nativa
+ encapsulation dot1Q 999 native
+interface Tunnel1
+ description GRE-sobre-IPsec-a-HQ
+ ip address 172.16.250.6 255.255.255.252
+ bandwidth 20000
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ tunnel source Ethernet0/0
+ tunnel destination 130.0.0.2
+ tunnel protection ipsec profile IPSEC-PROF
+ ip ospf message-digest-key 1 md5 <CLAVE_OSPF>
+ ip ospf cost 100
+ ip ospf network point-to-point
+exit
+router ospf 1
+ router-id 3.3.3.1
+ auto-cost reference-bandwidth 10000
+ area 0 authentication message-digest
+ area 2 authentication message-digest
+ passive-interface default
+ no passive-interface Tunnel1
+ network 172.16.48.0 0.0.1.255 area 2
+ network 172.16.250.4 0.0.0.3 area 0
+ network 3.3.3.1 0.0.0.0 area 2
+ area 2 range 172.16.48.0 255.255.254.0
+exit
+ip route 0.0.0.0 0.0.0.0 130.0.0.13
+ip access-list standard NAT-PAT
+ permit 172.16.48.0 0.0.1.255
+exit
+ip nat inside source list NAT-PAT interface Ethernet0/0 overload
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 4: ACL WAN y ACLs de Segmentacion (VLAN 10 y VLAN 20)
+! (Pegar en R-ROM(config)# y esperar 1 segundo antes del Bloque 5)
+! ------------------------------------------------------------------------------
+ip access-list extended ACL-INTERNET-IN
+ deny ip 10.0.0.0 0.255.255.255 any
+ deny ip 172.16.0.0 0.15.255.255 any
+ deny ip 192.168.0.0 0.0.255.255 any
+ permit udp host 130.0.0.2 host 130.0.0.14 eq isakmp
+ permit udp host 130.0.0.2 host 130.0.0.14 eq non500-isakmp
+ permit esp host 130.0.0.2 host 130.0.0.14
+ permit gre host 130.0.0.2 host 130.0.0.14
+ permit icmp host 130.0.0.13 host 130.0.0.14
+ permit tcp any host 130.0.0.14 established
+ permit udp any eq domain host 130.0.0.14
+ permit udp any eq ntp host 130.0.0.14
+ permit icmp any host 130.0.0.14 echo-reply
+ permit icmp any host 130.0.0.14 time-exceeded
+ permit icmp any host 130.0.0.14 unreachable
+ permit icmp any host 130.0.0.14 port-unreachable
+ deny ip any any log
+ip access-list extended ACL-VLAN10-IN
+ permit udp any eq bootpc any eq bootps
+ permit udp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.12 eq www
+ permit tcp any host 172.16.24.12 eq 443
+ permit tcp any host 172.16.24.13 eq smtp
+ permit tcp any host 172.16.24.13 eq 587
+ permit tcp any host 172.16.24.13 eq pop3
+ permit tcp any host 172.16.24.13 eq 143
+ permit udp any host 172.16.24.15 eq ntp
+ deny ip any 172.16.24.0 0.0.0.63 log
+ deny ip any 172.16.24.64 0.0.0.31 log
+ deny ip any 172.16.47.0 0.0.0.31 log
+ deny ip any 172.16.49.160 0.0.0.15 log
+ deny ip any 172.16.23.0 0.0.0.255
+ deny ip any 172.16.46.0 0.0.0.255
+ deny ip any 172.16.49.128 0.0.0.31
+ deny ip any 172.16.22.0 0.0.0.255
+ permit ip any any
+ip access-list extended ACL-VLAN20-IN
+ permit udp any eq bootpc any eq bootps
+ permit udp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.12 eq www
+ permit tcp any host 172.16.24.12 eq 443
+ permit tcp any host 172.16.24.13 eq smtp
+ permit tcp any host 172.16.24.13 eq 587
+ permit tcp any host 172.16.24.13 eq pop3
+ permit tcp any host 172.16.24.13 eq 143
+ permit udp any host 172.16.24.15 eq ntp
+ deny ip any 172.16.24.0 0.0.0.63 log
+ deny ip any 172.16.24.64 0.0.0.31 log
+ deny ip any 172.16.47.0 0.0.0.31 log
+ deny ip any 172.16.49.160 0.0.0.15 log
+ deny ip any 172.16.20.0 0.0.1.255
+ deny ip any 172.16.44.0 0.0.1.255
+ deny ip any 172.16.22.0 0.0.0.255
+ deny ip any 172.16.23.0 0.0.0.255
+ deny ip any 172.16.46.0 0.0.0.255
+ deny ip any 172.16.49.128 0.0.0.31
+ deny ip any 172.16.48.0 0.0.0.255
+ permit ip any any
+exit
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 5: ACLs (VLAN 30 y 99), Pools DHCP Locales y Guardado
+! (Pegar en R-ROM(config)#)
+! ------------------------------------------------------------------------------
+ip access-list extended ACL-VLAN30-IN
+ permit udp any eq bootpc any eq bootps
+ permit ip any any
+ip access-list extended ACL-VLAN99-IN
+ permit ip any any
+exit
+ip dhcp excluded-address 172.16.48.1 172.16.48.10
+ip dhcp pool POOL-VLAN10
+ network 172.16.48.0 255.255.255.0
+ default-router 172.16.48.1
+ dns-server 172.16.24.10
+ domain-name eimytech.com.do
+ip dhcp excluded-address 172.16.49.1 172.16.49.10
+ip dhcp pool POOL-VLAN20
+ network 172.16.49.0 255.255.255.128
+ default-router 172.16.49.1
+ dns-server 172.16.24.10
+ domain-name eimytech.com.do
+ip dhcp excluded-address 172.16.49.129 172.16.49.138
+ip dhcp pool POOL-VLAN30
+ network 172.16.49.128 255.255.255.224
+ default-router 172.16.49.129
+ dns-server 172.16.24.10
+ domain-name eimytech.com.do
+end
+write memory
+
+
+! ==============================================================================
+! PROTOCOLO DE VERIFICACION Y PRUEBAS DE SUSTENTACION (EJECUTAR EN R-ROM#)
+! ==============================================================================
+
+! 1. Conectividad fisica, subinterfaces RoaS y salida local a Internet (NAT-PAT)
+show ip interface brief
+show vlans
+ping 130.0.0.13
+ping 8.8.8.8 source Ethernet0/1.10
+show ip nat translations
+show ip nat statistics
+
+! 2. Tunel GRE sobre IPsec (Cifrado Site-to-Site con R-HQ)
+show crypto isakmp sa
+show crypto ipsec sa
+show interface Tunnel1
+ping 172.16.250.5
+
+! 3. Enrutamiento dinamico OSPF Multiarea (Area 0 y Area 2 + Sumarizacion ABR)
+show ip ospf neighbor
+show ip ospf interface brief
+show ip ospf border-routers
+show ip route ospf
+
+! 4. Servidor DHCP local y segmentacion inter-VLAN (ACLs)
+show ip dhcp pool
+show ip dhcp binding
+show access-lists ACL-VLAN10-IN
+show access-lists ACL-VLAN20-IN
+
+! 5. Calidad de Servicio (QoS Shaping WAN 10 Mbps) y Seguridad
+show policy-map interface Ethernet0/0
+show ip ssh
+show snmp user
+show ntp status
+show archive

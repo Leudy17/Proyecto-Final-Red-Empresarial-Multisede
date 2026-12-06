@@ -1,0 +1,74 @@
+!======================================================================
+!   EIMY TECH RD  -  PROYECTO FINAL TI-203 (ENSA / CCNA 3)
+!   Equipo desarrollado por Leudy Abreu y Equipo
+!======================================================================
+!   Equipo    : R-ISP
+!   Rol       : Router del proveedor de Internet (simulado; no es de la empresa)
+!   Imagen    : Cisco IOL, imagen L3-ADVENTERPRISEK9-M-15.4-2T.bin
+!   Nodo      : 256 MB de RAM, 1 CPU, 1 portgroups Ethernet (4 puertos), 0 portgroups Serial
+!----------------------------------------------------------------------
+!   Cables    : Et0/0 -> R-HQ Et0/0   [130.0.0.0/29]
+!               Et0/1 -> R-STI Et0/0   [130.0.0.8/30]
+!               Et0/2 -> R-ROM Et0/0   [130.0.0.12/30]
+!----------------------------------------------------------------------
+!   Orden     : Pegar el bloque completo desde R-ISP> (modo usuario).
+!======================================================================
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE UNICO: Configuracion base, Interfaces WAN/Internet, SSHv2 y Guardado
+! ------------------------------------------------------------------------------
+enable
+configure terminal
+hostname R-ISP
+ip domain-name eimytech.com.do
+no ip domain-lookup
+enable secret <CLAVE_ENABLE>
+username admin privilege 15 secret <CLAVE_ADMIN>
+interface Loopback0
+ description Internet-simulado
+ ip address 8.8.8.8 255.255.255.255
+exit
+interface Ethernet0/0
+ description a-R-HQ
+ ip address 130.0.0.1 255.255.255.248
+ no shutdown
+exit
+interface Ethernet0/1
+ description a-R-STI
+ ip address 130.0.0.9 255.255.255.252
+ no shutdown
+exit
+interface Ethernet0/2
+ description a-R-ROM
+ ip address 130.0.0.13 255.255.255.252
+ no shutdown
+exit
+crypto key generate rsa modulus 2048
+ip ssh version 2
+line vty 0 4
+ transport input ssh
+ login local
+end
+write memory
+
+
+! ==============================================================================
+! PROTOCOLO DE VERIFICACION Y PRUEBAS DE SUSTENTACION (EJECUTAR EN R-ISP#)
+! ==============================================================================
+
+! 1. Verificar estado fisico y protocolo de todas las interfaces y Loopback
+show ip interface brief
+
+! 2. Verificar conectividad hacia los routers de borde de cada sede
+ping 130.0.0.2
+ping 130.0.0.10
+ping 130.0.0.14
+
+! 3. Verificar tabla de enrutamiento y subredes conectadas (/29, /30 y /32)
+show ip route
+show ip route connected
+
+! 4. Verificar administracion segura por SSHv2
+show ip ssh
+show crypto key mypubkey rsa

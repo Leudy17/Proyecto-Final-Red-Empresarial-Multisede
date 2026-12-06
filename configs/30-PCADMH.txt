@@ -1,0 +1,3 @@
+set pcname PCADMH
+ip dhcp
+save

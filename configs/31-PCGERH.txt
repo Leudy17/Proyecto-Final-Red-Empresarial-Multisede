@@ -1,0 +1,3 @@
+set pcname PCGERH
+ip dhcp
+save

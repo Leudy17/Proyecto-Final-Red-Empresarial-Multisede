@@ -1,0 +1,3 @@
+set pcname PCAFS1
+ip dhcp
+save

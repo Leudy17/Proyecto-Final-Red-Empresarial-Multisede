@@ -1,0 +1,388 @@
+!======================================================================
+!   EIMY TECH RD  -  PROYECTO FINAL TI-203 (ENSA / CCNA 3)
+!   Equipo desarrollado por Leudy Abreu y Equipo
+!======================================================================
+!   Equipo    : DSW2-HQ
+!   Rol       : Switch Multicapa de Distribución #2 (Sede Central - HQ)
+!   Imagen    : Cisco IOL (NO la 'Cisco IOL L2'), imagen L2-ADVENTERPRISEK9-M-15.2-IRON-20151103.bin
+!   Nodo      : 256 MB de RAM, 1 CPU, 3 portgroups Ethernet (12 puertos), 0 portgroups Serial
+!----------------------------------------------------------------------
+!   Cables    : Et0/0     -> R-HQ Et0/2         [Enrutado /30 - 172.16.24.102]
+!               Et0/1-2   -> DSW1-HQ Et0/1-2    [Port-channel1 LACP Trunk]
+!               Et0/3     -> ASW-A1 Et0/1       [Troncal]
+!               Et1/0     -> ASW-A2 Et0/1       [Troncal]
+!               Et1/1     -> ASW-A3 Et0/1       [Troncal]
+!               Et1/2     -> ASW-A4 Et0/1       [Troncal]
+!               Et1/3     -> ASW-A5 Et0/1       [Troncal]
+!               Et2/0     -> ASW-A6 Et0/1       [Troncal]
+!               Et2/1     -> SW-DC1 Et0/1       [Troncal Data Center]
+!               Et2/2     -> SW-DC2 Et0/1       [Troncal Data Center]
+!----------------------------------------------------------------------
+!   Orden     : Pegar bloque por bloque, esperando 1-2 segundos entre cada uno.
+!======================================================================
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 1: Seguridad base, AAA/RADIUS, SSHv2, Gestion y SNMPv3
+! (Pegar desde DSW2-HQ> y esperar 2 segundos a que genere las llaves RSA [OK])
+! ------------------------------------------------------------------------------
+enable
+configure terminal
+hostname DSW2-HQ
+ip domain-name eimytech.com.do
+no ip domain-lookup
+service timestamps debug datetime msec localtime
+service timestamps log datetime msec localtime
+service password-encryption
+clock timezone AST -4
+enable secret <CLAVE_ENABLE>
+username admin privilege 15 secret <CLAVE_ADMIN>
+security passwords min-length 10
+login block-for 120 attempts 3 within 60
+aaa new-model
+radius server RADIUS-HQ
+ address ipv4 172.16.24.14 auth-port 1812 acct-port 1813
+ key <CLAVE_RADIUS>
+exit
+aaa authentication login default group radius local
+aaa authentication login CON-LOCAL local
+aaa accounting exec default start-stop group radius
+ip radius source-interface Vlan99
+no ip http server
+no ip http secure-server
+ip access-list standard ACL-VTY
+ permit 172.16.23.0 0.0.0.255
+ permit 172.16.24.64 0.0.0.31
+ permit 172.16.46.0 0.0.0.255
+ permit 172.16.47.0 0.0.0.31
+ permit 172.16.49.128 0.0.0.31
+ permit 172.16.49.160 0.0.0.15
+ permit 172.16.250.0 0.0.0.7
+ permit host 172.16.24.15
+ deny any log
+exit
+banner motd $
+ACCESO RESTRINGIDO. Equipo de Eimy Tech RD. El acceso no autorizado esta prohibido y es monitoreado.
+$
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication CON-LOCAL
+line vty 0 4
+ exec-timeout 5 0
+ logging synchronous
+ transport input ssh
+ access-class ACL-VTY in
+exit
+ntp server 172.16.24.15
+ntp source Vlan99
+logging host 172.16.24.15
+logging trap informational
+logging source-interface Vlan99
+logging buffered 16384
+snmp-server view V-ALL iso included
+snmp-server group G-NOC v3 priv read V-ALL
+snmp-server user noc G-NOC v3 auth sha <CLAVE_SNMP_AUTH> priv aes 128 <CLAVE_SNMP_PRIV>
+snmp-server host 172.16.24.15 version 3 priv noc
+snmp-server enable traps config
+snmp-server location DSW2-HQ
+snmp-server contact ti@eimytech.com.do
+cdp run
+lldp run
+archive
+ path tftp://172.16.24.15/DSW2-HQ-
+ write-memory
+ time-period 1440
+exit
+crypto key generate rsa modulus 2048
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 2: Capa 2, Spanning-Tree Root/Secondary, EtherChannel (Po1) y Enlaces
+! (Pegar en DSW2-HQ(config)# y esperar 1 segundo antes del Bloque 3)
+! ------------------------------------------------------------------------------
+ip routing
+vtp mode transparent
+spanning-tree mode rapid-pvst
+spanning-tree pathcost method long
+spanning-tree vlan 15,30,50 priority 24576
+spanning-tree vlan 10,20,40,60,99 priority 28672
+vlan 10
+ name CALL-CENTER
+vlan 15
+ name VOZ-IP
+vlan 20
+ name VENTAS
+vlan 30
+ name ADMINISTRACION
+vlan 40
+ name GERENCIA-RRHH
+vlan 50
+ name TI
+vlan 60
+ name SERVIDORES-DC
+vlan 99
+ name GESTION
+vlan 666
+ name PARKING-SIN-USO
+vlan 999
+ name NATIVA-NO-USADA
+exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,15,20,30,40,50
+no ip dhcp snooping information option
+interface Ethernet0/0
+ description Uplink-a-R-HQ-Et0/2
+ no switchport
+ ip address 172.16.24.102 255.255.255.252
+ ip ospf network point-to-point
+ ip ospf authentication message-digest
+ ip ospf message-digest-key 1 md5 <CLAVE_OSPF>
+ no shutdown
+interface range Ethernet0/1 - 2
+ description Enlace-EtherChannel-DSW1-HQ
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,15,20,30,40,50,60,99
+ switchport nonegotiate
+ channel-group 1 mode active
+ no shutdown
+interface Port-channel1
+ description Po1-LACP-DSW1-HQ
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,15,20,30,40,50,60,99
+ switchport nonegotiate
+ ip dhcp snooping trust
+ no shutdown
+interface range Ethernet0/3, Ethernet1/0 - 3, Ethernet2/0
+ description Troncales-Switches-Acceso-HQ
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,15,20,30,40,50,99
+ switchport nonegotiate
+ no shutdown
+interface range Ethernet2/1 - 2
+ description Troncales-DataCenter-SW-DC1-DC2
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 60,99
+ switchport nonegotiate
+ ip dhcp snooping trust
+ no shutdown
+interface Ethernet2/3
+ description SIN-USO
+ switchport mode access
+ switchport access vlan 666
+ shutdown
+exit
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 3: Interfaces SVI con HSRP v2 y DHCP Relay (VLANs 10, 15, 20, 30 y 40)
+! (Pegar en DSW2-HQ(config)# y esperar 1 segundo antes del Bloque 4)
+! ------------------------------------------------------------------------------
+interface Vlan10
+ description GW-CallCenter-VLAN10
+ ip address 172.16.0.3 255.255.248.0
+ ip helper-address 172.16.24.10
+ standby version 2
+ standby 10 ip 172.16.0.1
+ standby 10 priority 90
+ standby 10 preempt
+ no shutdown
+interface Vlan15
+ description GW-VozIP-VLAN15
+ ip address 172.16.8.3 255.255.248.0
+ ip helper-address 172.16.24.10
+ standby version 2
+ standby 15 ip 172.16.8.1
+ standby 15 priority 110
+ standby 15 preempt
+ no shutdown
+interface Vlan20
+ description GW-Ventas-VLAN20
+ ip address 172.16.16.3 255.255.252.0
+ ip helper-address 172.16.24.10
+ standby version 2
+ standby 20 ip 172.16.16.1
+ standby 20 priority 90
+ standby 20 preempt
+ no shutdown
+interface Vlan30
+ description GW-Administracion-VLAN30
+ ip address 172.16.20.3 255.255.254.0
+ ip helper-address 172.16.24.10
+ standby version 2
+ standby 30 ip 172.16.20.1
+ standby 30 priority 110
+ standby 30 preempt
+ no shutdown
+interface Vlan40
+ description GW-GerenciaRRHH-VLAN40
+ ip address 172.16.22.3 255.255.255.0
+ ip helper-address 172.16.24.10
+ standby version 2
+ standby 40 ip 172.16.22.1
+ standby 40 priority 90
+ standby 40 preempt
+ no shutdown
+exit
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 4: Interfaces SVI con HSRP v2 (VLANs 50, 60 y 99)
+! (Pegar en DSW2-HQ(config)# y esperar 1 segundo antes del Bloque 5)
+! ------------------------------------------------------------------------------
+interface Vlan50
+ description GW-TI-VLAN50
+ ip address 172.16.23.3 255.255.255.0
+ ip helper-address 172.16.24.10
+ standby version 2
+ standby 50 ip 172.16.23.1
+ standby 50 priority 110
+ standby 50 preempt
+ no shutdown
+interface Vlan60
+ description GW-ServidoresDC-VLAN60
+ ip address 172.16.24.3 255.255.255.192
+ standby version 2
+ standby 60 ip 172.16.24.1
+ standby 60 priority 90
+ standby 60 preempt
+ no shutdown
+interface Vlan99
+ description GW-Gestion-VLAN99
+ ip address 172.16.24.67 255.255.255.224
+ standby version 2
+ standby 99 ip 172.16.24.65
+ standby 99 priority 90
+ standby 99 preempt
+ no shutdown
+exit
+
+
+! ------------------------------------------------------------------------------
+! BLOQUE 5: ACLs de Segmentacion Inter-VLAN, OSPFv2 y Guardado
+! (Pegar en DSW2-HQ(config)#)
+! ------------------------------------------------------------------------------
+ip access-list extended ACL-VLAN10-IN
+ permit udp any any eq domain
+ permit tcp any any eq domain
+ permit udp any eq bootpc any eq bootps
+ permit icmp any 172.16.0.0 0.0.7.255
+ permit icmp any host 172.16.24.10
+ permit icmp any host 172.16.24.12
+ permit tcp any host 172.16.24.12 eq www 443
+ permit tcp any host 172.16.24.13 eq 25 143 587 993
+ deny ip any 172.16.0.0 0.0.255.255 log
+ permit ip any any
+exit
+ip access-list extended ACL-VLAN15-IN
+ permit udp any any eq domain
+ permit udp any eq bootpc any eq bootps
+ permit icmp any 172.16.8.0 0.0.7.255
+ permit icmp any 172.16.36.0 0.0.3.255
+ permit icmp any 172.16.48.128 0.0.0.127
+ permit icmp any host 172.16.24.10
+ permit udp any 172.16.8.0 0.0.7.255 range 16384 32767
+ permit udp any 172.16.36.0 0.0.3.255 range 16384 32767
+ permit udp any 172.16.48.128 0.0.0.127 range 16384 32767
+ permit tcp any 172.16.8.0 0.0.7.255 eq 5060
+ deny ip any 172.16.0.0 0.0.255.255 log
+ permit ip any any
+exit
+ip access-list extended ACL-VLAN20-IN
+ permit udp any any eq domain
+ permit tcp any any eq domain
+ permit udp any eq bootpc any eq bootps
+ permit icmp any 172.16.16.0 0.0.3.255
+ permit icmp any host 172.16.24.10
+ permit icmp any host 172.16.24.12
+ permit tcp any host 172.16.24.11 eq 445
+ permit tcp any host 172.16.24.12 eq www 443
+ permit tcp any host 172.16.24.13 eq 25 143 587 993
+ deny ip any 172.16.0.0 0.0.255.255 log
+ permit ip any any
+exit
+ip access-list extended ACL-VLAN30-IN
+ permit udp any any eq domain
+ permit tcp any any eq domain
+ permit udp any eq bootpc any eq bootps
+ permit icmp any 172.16.20.0 0.0.1.255
+ permit icmp any 172.16.24.0 0.0.0.63
+ permit tcp any 172.16.24.0 0.0.0.63
+ deny ip any 172.16.23.0 0.0.0.255 log
+ deny ip any 172.16.24.64 0.0.0.31 log
+ permit ip any any
+exit
+ip access-list extended ACL-VLAN40-IN
+ permit udp any any eq domain
+ permit tcp any any eq domain
+ permit udp any eq bootpc any eq bootps
+ permit icmp any 172.16.22.0 0.0.0.255
+ permit icmp any 172.16.24.0 0.0.0.63
+ permit tcp any 172.16.24.0 0.0.0.63
+ deny ip any 172.16.23.0 0.0.0.255 log
+ deny ip any 172.16.24.64 0.0.0.31 log
+ permit ip any any
+exit
+interface Vlan10
+ ip access-group ACL-VLAN10-IN in
+interface Vlan15
+ ip access-group ACL-VLAN15-IN in
+interface Vlan20
+ ip access-group ACL-VLAN20-IN in
+interface Vlan30
+ ip access-group ACL-VLAN30-IN in
+interface Vlan40
+ ip access-group ACL-VLAN40-IN in
+exit
+router ospf 1
+ router-id 1.1.1.3
+ auto-cost reference-bandwidth 10000
+ passive-interface default
+ no passive-interface Ethernet0/0
+ no passive-interface Port-channel1
+ network 172.16.0.0 0.0.7.255 area 0
+ network 172.16.8.0 0.0.7.255 area 0
+ network 172.16.16.0 0.0.3.255 area 0
+ network 172.16.20.0 0.0.1.255 area 0
+ network 172.16.22.0 0.0.0.255 area 0
+ network 172.16.23.0 0.0.0.255 area 0
+ network 172.16.24.0 0.0.0.63 area 0
+ network 172.16.24.64 0.0.0.31 area 0
+ network 172.16.24.100 0.0.0.3 area 0
+ area 0 authentication message-digest
+exit
+end
+write memory
+
+
+! ==============================================================================
+! PROTOCOLO DE VERIFICACION Y PRUEBAS DE SUSTENTACION (EJECUTAR EN DSW2-HQ#)
+! ==============================================================================
+
+! 1. HSRP v2 (Balanceo de carga Activo/Standby) y EtherChannel LACP
+show standby brief
+show etherchannel summary
+
+! 2. Vecindades OSPFv2 y Tabla de Enrutamiento
+show ip ospf neighbor
+show ip route ospf
+
+! 3. Listas de Control de Acceso (ACLs) aplicadas en las SVIs
+show access-lists
+show ip interface Vlan15 | include access list
+
+! 4. Seguridad de acceso y servicios
+show ip ssh
+show snmp user
+show ntp status

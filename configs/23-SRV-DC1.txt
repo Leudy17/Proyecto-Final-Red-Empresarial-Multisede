@@ -1,0 +1,172 @@
+# ==============================================================================
+# SERVIDOR: SRV-DC1 (DNS, DHCP, Web) - Eimy Tech RD (eimytech.com.do)
+# Interfaz corporativa: ens3 (172.16.24.10, .11, .12 /26) | Gateway: 172.16.24.1
+# Interfaz temporal Internet: ens4 (conectada a Cloud-NAT durante instalación)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# INDICACIONES PREVIAS (EVE-NG y SSH desde PowerShell)
+# 1. Conectar ens4 (e1) de SRV-DC1 a Cloud-NAT mientras el nodo esté apagado.
+# 2. Encender SRV-DC1, ejecutar "ip -br a" para ver la IP DHCP de ens4 (ej. .148).
+# 3. En PowerShell limpiar huella previa y conectar:
+#    ssh-keygen -R 192.168.19.148
+#    ssh user@192.168.19.148
+# ------------------------------------------------------------------------------
+
+# === BLOQUE 1: Liberar bloqueo de apt e instalar servicios ===
+sudo systemctl stop unattended-upgrades
+sudo killall -9 unattended-upgr apt apt-get dpkg 2>/dev/null; true
+sudo rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/cache/apt/archives/lock
+sudo dpkg --configure -a
+sudo apt -o Acquire::ForceIPv4=true update
+sudo DEBIAN_FRONTEND=noninteractive apt -o Acquire::ForceIPv4=true install -y bind9 bind9utils isc-dhcp-server nginx
+
+# === BLOQUE 2: Configurar DNS (bind9 en 172.16.24.10) ===
+sudo tee /etc/bind/named.conf.options > /dev/null <<'EOF'
+options {
+    directory "/var/cache/bind";
+    listen-on { 127.0.0.1; 172.16.24.10; };
+    allow-query { 127.0.0.1; 172.16.0.0/16; 10.0.0.0/8; };
+    recursion yes;
+    dnssec-validation no;
+};
+EOF
+
+sudo tee /etc/bind/named.conf.local > /dev/null <<'EOF'
+zone "eimytech.com.do" {
+    type master;
+    file "/etc/bind/db.eimytech.com.do";
+};
+zone "24.16.172.in-addr.arpa" {
+    type master;
+    file "/etc/bind/db.172.16.24";
+};
+EOF
+
+sudo tee /etc/bind/db.eimytech.com.do > /dev/null <<'EOF'
+$TTL 604800
+@       IN      SOA     ns1.eimytech.com.do. admin.eimytech.com.do. (
+                        2026120501 ; Serial
+                        604800     ; Refresh
+                        86400      ; Retry
+                        2419200    ; Expire
+                        604800 )   ; Negative Cache TTL
+;
+@       IN      NS      ns1.eimytech.com.do.
+ns1     IN      A       172.16.24.10
+srv-dc1 IN      A       172.16.24.10
+dhcp    IN      A       172.16.24.11
+www     IN      A       172.16.24.12
+@       IN      A       172.16.24.12
+srv-dc2 IN      A       172.16.24.13
+mail    IN      A       172.16.24.13
+@       IN      MX 10   mail.eimytech.com.do.
+radius  IN      A       172.16.24.14
+nfs     IN      A       172.16.24.14
+syslog  IN      A       172.16.24.15
+ntp     IN      A       172.16.24.15
+tftp    IN      A       172.16.24.15
+EOF
+
+sudo tee /etc/bind/db.172.16.24 > /dev/null <<'EOF'
+$TTL 604800
+@       IN      SOA     ns1.eimytech.com.do. admin.eimytech.com.do. (
+                        2026120501 ; Serial
+                        604800     ; Refresh
+                        86400      ; Retry
+                        2419200    ; Expire
+                        604800 )   ; Negative Cache TTL
+;
+@       IN      NS      ns1.eimytech.com.do.
+10      IN      PTR     ns1.eimytech.com.do.
+11      IN      PTR     dhcp.eimytech.com.do.
+12      IN      PTR     www.eimytech.com.do.
+13      IN      PTR     mail.eimytech.com.do.
+14      IN      PTR     radius.eimytech.com.do.
+15      IN      PTR     syslog.eimytech.com.do.
+EOF
+
+sudo named-checkconf && sudo named-checkzone eimytech.com.do /etc/bind/db.eimytech.com.do
+sudo systemctl enable --now bind9 && sudo systemctl restart bind9
+
+# === BLOQUE 3: Configurar DHCP (172.16.24.11) y Web (172.16.24.12) ===
+sudo sed -i 's|^INTERFACESv4=.*|INTERFACESv4="ens3"|' /etc/default/isc-dhcp-server
+
+sudo tee /etc/dhcp/dhcpd.conf > /dev/null <<'EOF'
+option domain-name "eimytech.com.do";
+option domain-name-servers 172.16.24.10;
+default-lease-time 86400;
+max-lease-time 172800;
+authoritative;
+
+# Red de Servidores (requerida por interfaz local ens3)
+subnet 172.16.24.0 netmask 255.255.255.192 {
+}
+
+# Sede HQ (CCHQ1, TIHQ2)
+subnet 172.16.10.0 netmask 255.255.255.0 {
+  range 172.16.10.10 172.16.10.200;
+  option routers 172.16.10.1;
+}
+
+# Sede Santiago (CCST1, VOZST1, CCST2, VENST1, ADMST1, TIST1)
+subnet 172.16.20.0 netmask 255.255.255.0 {
+  range 172.16.20.10 172.16.20.200;
+  option routers 172.16.20.1;
+}
+
+# Sede La Romana (OFIRO1, VENRO1, TIROM1)
+subnet 172.16.30.0 netmask 255.255.255.0 {
+  range 172.16.30.10 172.16.30.200;
+  option routers 172.16.30.1;
+}
+EOF
+
+sudo tee /etc/nginx/sites-available/default > /dev/null <<'EOF'
+server {
+    listen 172.16.24.12:80 default_server;
+    server_name www.eimytech.com.do eimytech.com.do;
+    root /var/www/html;
+    index index.html;
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+EOF
+
+echo "<h1>Intranet Corporativa - Eimy Tech RD (SRV-DC1)</h1>" | sudo tee /var/www/html/index.html > /dev/null
+sudo systemctl enable --now isc-dhcp-server nginx && sudo systemctl restart isc-dhcp-server nginx
+
+# === BLOQUE 4: Cierre de red corporativa (retirar ens4 / Cloud-NAT) ===
+sudo rm -f /etc/netplan/*.yaml
+sudo tee /etc/netplan/01-red.yaml > /dev/null <<'EOF'
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    ens3:
+      dhcp4: false
+      addresses:
+        - 172.16.24.10/26
+        - 172.16.24.11/26
+        - 172.16.24.12/26
+      routes:
+        - to: 0.0.0.0/0
+          via: 172.16.24.1
+      nameservers:
+        addresses: [172.16.24.10]
+        search: [eimytech.com.do]
+EOF
+sudo chmod 600 /etc/netplan/01-red.yaml
+sudo netplan apply
+sudo ip addr flush dev ens4 && sudo ip link set ens4 down
+
+# ------------------------------------------------------------------------------
+# VALIDACIÓN FINAL Y DESCONEXIÓN EN EVE-NG (en consola local de SRV-DC1):
+# 1. Verificar interfaces y servicios:
+#    ip -br a && sudo systemctl is-active bind9 isc-dhcp-server nginx
+# 2. Apagar servidor:
+#    sudo poweroff
+# 3. En EVE-NG (si sale bloqueado, pulsar F5 o Bloquear -> Desbloquear),
+#    hacer clic derecho en el cable SRV-DC1(e1) <-> Cloud-NAT -> Delete y Start.
+# ------------------------------------------------------------------------------
