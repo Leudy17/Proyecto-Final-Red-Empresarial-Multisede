@@ -1,0 +1,226 @@
+version 15.2
+service timestamps debug datetime msec localtime
+service timestamps log datetime msec localtime
+service password-encryption
+service compress-config
+!
+hostname SW-DC2
+!
+boot-start-marker
+boot-end-marker
+!
+!
+logging buffered 16384
+enable secret 5 <HASH>
+!
+username admin privilege 15 secret 5 <HASH>
+aaa new-model
+!
+!
+aaa authentication login default group radius local
+aaa authentication login CON-LOCAL local
+aaa accounting exec default start-stop group radius
+!
+!
+!
+!
+!
+!
+aaa session-id common
+clock timezone AST -4 0
+!
+!
+!
+!
+!
+vtp mode transparent
+no ip routing
+ip arp inspection vlan 60
+ip arp inspection validate src-mac dst-mac ip
+ip arp inspection filter ARP-SERVIDORES vlan  60
+!
+!
+!
+ip dhcp snooping vlan 60
+no ip dhcp snooping information option
+ip dhcp snooping
+no ip domain-lookup
+ip domain-name eimytech.com.do
+no ip cef
+login block-for 120 attempts 3 within 60
+no ipv6 cef
+!
+!
+errdisable recovery cause bpduguard
+errdisable recovery cause psecure-violation
+errdisable recovery interval 120
+archive
+ path tftp://172.16.24.15/SW-DC2-
+ write-memory
+ time-period 1440
+!
+spanning-tree mode rapid-pvst
+spanning-tree extend system-id
+spanning-tree pathcost method long
+!
+vlan internal allocation policy ascending
+!
+vlan 60
+ name SERVIDORES
+!
+vlan 99
+ name GESTION
+!
+vlan 666
+ name PARKING-SIN-USO
+!
+vlan 999
+ name NATIVA-NO-USADA
+lldp run
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+interface Ethernet0/0
+ description Uplink-a-DSW1-HQ
+ switchport trunk allowed vlan 60,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ ip arp inspection trust
+ ip dhcp snooping trust
+!
+interface Ethernet0/1
+ description Uplink-a-DSW2-HQ
+ switchport trunk allowed vlan 60,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ ip arp inspection trust
+ ip dhcp snooping trust
+!
+interface Ethernet0/2
+ description SRV-DC2 (172.16.24.13, 172.16.24.14, 172.16.24.15)
+ switchport access vlan 60
+ switchport mode access
+ switchport nonegotiate
+ switchport port-security maximum 4
+ switchport port-security mac-address sticky
+ switchport port-security mac-address sticky 504f.cb00.3b00
+ switchport port-security
+ ip arp inspection limit rate 30
+ spanning-tree portfast edge
+ spanning-tree bpduguard enable
+ ip dhcp snooping limit rate 15
+!
+interface Ethernet0/3
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet1/0
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet1/1
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet1/2
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet1/3
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Vlan99
+ description Gestion-SW-DC2
+ ip address 172.16.24.75 255.255.255.224
+ no ip route-cache
+!
+ip default-gateway 172.16.24.65
+ip forward-protocol nd
+!
+no ip http server
+no ip http secure-server
+!
+ip ssh time-out 60
+ip ssh version 2
+!
+ip access-list standard ACL-VTY
+ permit 172.16.24.15
+ permit 172.16.23.0 0.0.0.255
+ permit 172.16.24.64 0.0.0.31
+ permit 172.16.46.0 0.0.0.255
+ permit 172.16.47.0 0.0.0.31
+ permit 172.16.49.128 0.0.0.31
+ permit 172.16.49.160 0.0.0.15
+ permit 172.16.250.0 0.0.0.7
+ deny   any log
+!
+!
+ip radius source-interface Vlan99
+logging source-interface Vlan99
+logging host 172.16.24.15
+!
+arp access-list ARP-SERVIDORES
+ permit ip host 172.16.24.13 mac any
+ permit ip host 172.16.24.14 mac any
+ permit ip host 172.16.24.15 mac any
+!
+!
+snmp-server group G-NOC v3 priv read V-ALL
+snmp-server view V-ALL iso included
+snmp-server location SW-DC2
+snmp-server contact ti@eimytech.com.do
+snmp-server host 172.16.24.15 version 3 priv noc
+!
+!
+radius server RADIUS-HQ
+ address ipv4 172.16.24.14 auth-port 1812 acct-port 1813
+ key 7 <CLAVE_CIFRADA>
+!
+!
+control-plane
+!
+banner motd ^C
+ACCESO RESTRINGIDO. Equipo de Eimy Tech RD. El acceso no autorizado esta prohibido y es monitoreado.
+^C
+!
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication CON-LOCAL
+line aux 0
+line vty 0 4
+ access-class ACL-VTY in
+ exec-timeout 5 0
+ logging synchronous
+ transport input ssh
+!
+ntp source Vlan99
+ntp server 172.16.24.15
+!
+end

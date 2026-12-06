@@ -1,0 +1,2 @@
+set pcname PCVNT2
+dhcp

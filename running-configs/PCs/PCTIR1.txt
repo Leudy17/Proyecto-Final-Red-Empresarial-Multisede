@@ -1,0 +1,2 @@
+set pcname PCTIR1
+dhcp

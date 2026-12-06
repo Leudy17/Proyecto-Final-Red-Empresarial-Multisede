@@ -1,0 +1,2 @@
+set pcname PCTIH2
+dhcp

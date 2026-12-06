@@ -1,0 +1,2 @@
+set pcname PCVTR1
+dhcp

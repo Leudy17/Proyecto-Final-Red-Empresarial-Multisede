@@ -1,0 +1,249 @@
+version 15.4
+service timestamps debug datetime msec localtime
+service timestamps log datetime msec localtime
+service password-encryption
+!
+hostname R-STI
+!
+boot-start-marker
+boot-end-marker
+!
+!
+logging buffered 16384
+enable secret 5 <HASH>
+!
+aaa new-model
+!
+!
+aaa authentication login default group radius local
+aaa authentication login CON-LOCAL local
+aaa accounting exec default start-stop group radius
+!
+!
+!
+!
+!
+aaa session-id common
+clock timezone AST -4 0
+mmi polling-interval 60
+no mmi auto-configure
+no mmi pvc
+mmi snmp-timeout 180
+!
+!
+!
+!
+!
+!
+!
+!
+
+
+!
+!
+!
+!
+no ip domain lookup
+ip domain name eimytech.com.do
+ip cef
+login block-for 120 attempts 3 within 60
+no ipv6 cef
+!
+multilink bundle-name authenticated
+!
+!
+!
+!
+!
+!
+!
+!
+username admin privilege 15 secret 5 <HASH>
+!
+redundancy
+!
+lldp run
+!
+ip ssh time-out 60
+ip ssh version 2
+!
+!
+!
+!
+!
+crypto isakmp policy 10
+ encr aes 256
+ hash sha256
+ authentication pre-share
+ group 14
+crypto isakmp key <PSK> address 130.0.0.2
+!
+!
+crypto ipsec transform-set TS-EIMY esp-aes 256 esp-sha256-hmac
+ mode transport
+!
+crypto ipsec profile PROF-GRE-IPSEC
+ set transform-set TS-EIMY
+!
+!
+!
+!
+!
+!
+!
+interface Loopback0
+ description RouterID-Gestion-R-STI
+ ip address 2.2.2.1 255.255.255.255
+!
+interface Tunnel0
+ description GRE-IPsec-hacia-R-HQ
+ ip address 172.16.250.2 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf message-digest-key 1 md5 7 <CLAVE_CIFRADA>
+ ip ospf network point-to-point
+ ip ospf mtu-ignore
+ ip ospf cost 100
+ tunnel source Ethernet0/0
+ tunnel destination 130.0.0.2
+ tunnel protection ipsec profile PROF-GRE-IPSEC
+!
+interface Ethernet0/0
+ description WAN-a-R-ISP
+ ip address 130.0.0.10 255.255.255.252
+ ip access-group ACL-WAN-IN in
+ ip nat outside
+ ip virtual-reassembly in
+!
+interface Ethernet0/1
+ description Enlace-a-DSW1-STI
+ ip address 172.16.47.33 255.255.255.252
+ ip nat inside
+ ip virtual-reassembly in
+ ip ospf message-digest-key 1 md5 7 <CLAVE_CIFRADA>
+ ip ospf cost 10
+!
+interface Ethernet0/2
+ description Enlace-a-DSW2-STI
+ ip address 172.16.47.37 255.255.255.252
+ ip nat inside
+ ip virtual-reassembly in
+ ip ospf message-digest-key 1 md5 7 <CLAVE_CIFRADA>
+ ip ospf cost 10
+!
+interface Ethernet0/3
+ no ip address
+ shutdown
+!
+interface Serial1/0
+ no ip address
+ shutdown
+ serial restart-delay 0
+!
+interface Serial1/1
+ no ip address
+ shutdown
+ serial restart-delay 0
+!
+interface Serial1/2
+ no ip address
+ shutdown
+ serial restart-delay 0
+!
+interface Serial1/3
+ no ip address
+ shutdown
+ serial restart-delay 0
+!
+router ospf 1
+ router-id 2.2.2.1
+ auto-cost reference-bandwidth 10000
+ area 0 authentication message-digest
+ area 1 authentication message-digest
+ area 1 range 172.16.32.0 255.255.240.0
+ passive-interface default
+ no passive-interface Ethernet0/1
+ no passive-interface Ethernet0/2
+ no passive-interface Tunnel0
+ network 2.2.2.1 0.0.0.0 area 1
+ network 172.16.47.32 0.0.0.3 area 1
+ network 172.16.47.36 0.0.0.3 area 1
+ network 172.16.250.0 0.0.0.3 area 0
+!
+ip forward-protocol nd
+!
+!
+no ip http server
+no ip http secure-server
+ip nat inside source list ACL-NAT interface Ethernet0/0 overload
+ip route 0.0.0.0 0.0.0.0 130.0.0.9
+!
+ip access-list standard ACL-VTY
+ permit 172.16.24.15
+ permit 172.16.23.0 0.0.0.255
+ permit 172.16.24.64 0.0.0.31
+ permit 172.16.46.0 0.0.0.255
+ permit 172.16.47.0 0.0.0.31
+ permit 172.16.49.128 0.0.0.31
+ permit 172.16.49.160 0.0.0.15
+ permit 172.16.250.0 0.0.0.7
+ deny   any log
+!
+ip access-list extended ACL-NAT
+ deny   ip 172.16.0.0 0.15.255.255 172.16.0.0 0.15.255.255
+ permit ip 172.16.32.0 0.0.15.255 any
+ip access-list extended ACL-WAN-IN
+ permit esp host 130.0.0.2 host 130.0.0.10
+ permit udp host 130.0.0.2 host 130.0.0.10 eq isakmp
+ permit udp host 130.0.0.2 host 130.0.0.10 eq non500-isakmp
+ permit gre host 130.0.0.2 host 130.0.0.10
+ permit tcp any any established
+ permit icmp any host 130.0.0.10 echo-reply
+ permit icmp any host 130.0.0.10 unreachable
+ permit icmp any host 130.0.0.10 time-exceeded
+ deny   ip any any log
+!
+ip radius source-interface Loopback0
+logging source-interface Loopback0
+logging host 172.16.24.15
+!
+snmp-server group G-NOC v3 priv read V-ALL
+snmp-server view V-ALL iso included
+snmp-server location R-STI
+snmp-server contact ti@eimytech.com.do
+snmp-server host 172.16.24.15 version 3 priv noc
+!
+!
+!
+radius server RADIUS-HQ
+ address ipv4 172.16.24.14 auth-port 1812 acct-port 1813
+ key 7 <CLAVE_CIFRADA>
+!
+!
+control-plane
+!
+!
+!
+!
+!
+!
+!
+banner motd ^C
+ACCESO RESTRINGIDO. Equipo de Eimy Tech RD. El acceso no autorizado esta prohibido y es monitoreado.
+^C
+!
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication CON-LOCAL
+line aux 0
+line vty 0 4
+ access-class ACL-VTY in
+ exec-timeout 5 0
+ logging synchronous
+ transport input ssh
+!
+ntp source Loopback0
+ntp server 172.16.24.15
+!
+end

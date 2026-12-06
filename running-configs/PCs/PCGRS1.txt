@@ -1,0 +1,2 @@
+set pcname PCGRS1
+dhcp

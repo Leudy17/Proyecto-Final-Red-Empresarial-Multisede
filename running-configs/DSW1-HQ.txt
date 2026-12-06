@@ -1,0 +1,529 @@
+version 15.2
+service timestamps debug datetime msec localtime
+service timestamps log datetime msec localtime
+service password-encryption
+service compress-config
+!
+hostname DSW1-HQ
+!
+boot-start-marker
+boot-end-marker
+!
+!
+logging buffered 16384
+enable secret 5 <HASH>
+!
+username admin privilege 15 secret 5 <HASH>
+aaa new-model
+!
+!
+aaa authentication login default group radius local
+aaa authentication login CON-LOCAL local
+aaa accounting exec default start-stop group radius
+!
+!
+!
+!
+!
+!
+aaa session-id common
+clock timezone AST -4 0
+!
+!
+!
+!
+!
+vtp mode transparent
+!
+!
+!
+no ip domain-lookup
+ip domain-name eimytech.com.do
+ip cef
+login block-for 120 attempts 3 within 60
+no ipv6 cef
+!
+!
+errdisable recovery cause bpduguard
+errdisable recovery cause psecure-violation
+errdisable recovery interval 120
+archive
+ path tftp://172.16.24.15/DSW1-HQ-
+ write-memory
+ time-period 1440
+!
+spanning-tree mode rapid-pvst
+spanning-tree extend system-id
+spanning-tree pathcost method long
+spanning-tree vlan 10,20,40,60,99,666,999 priority 4096
+spanning-tree vlan 15,30,50 priority 8192
+!
+vlan internal allocation policy ascending
+!
+vlan 10
+ name CALL-CENTER
+!
+vlan 15
+ name VOZ
+!
+vlan 20
+ name VENTAS
+!
+vlan 30
+ name ADMINISTRACION
+!
+vlan 40
+ name GERENCIA-RRHH
+!
+vlan 50
+ name TI
+!
+vlan 60
+ name SERVIDORES
+!
+vlan 99
+ name GESTION
+!
+vlan 666
+ name PARKING-SIN-USO
+!
+vlan 999
+ name NATIVA-NO-USADA
+lldp run
+!
+track 1 interface Ethernet0/0 line-protocol
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+interface Loopback0
+ ip address 1.1.1.2 255.255.255.255
+!
+interface Port-channel1
+ description EtherChannel-LACP-entre-DSW
+ switchport trunk allowed vlan 10,15,20,30,40,50,60,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+!
+interface Ethernet0/0
+ description Ruteado-a-R-HQ
+ no switchport
+ ip address 172.16.24.98 255.255.255.252
+ ip ospf message-digest-key 1 md5 7 <CLAVE_CIFRADA>
+ ip ospf cost 10
+ duplex auto
+!
+interface Ethernet0/1
+ description Miembro-Po1-LACP
+ switchport trunk allowed vlan 10,15,20,30,40,50,60,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ channel-group 1 mode active
+!
+interface Ethernet0/2
+ description Miembro-Po1-LACP
+ switchport trunk allowed vlan 10,15,20,30,40,50,60,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ channel-group 1 mode active
+!
+interface Ethernet0/3
+ description Downlink-a-ASW-A1
+ switchport trunk allowed vlan 10,15,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet1/0
+ description Downlink-a-ASW-A2
+ switchport trunk allowed vlan 10,15,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet1/1
+ description Downlink-a-ASW-A3
+ switchport trunk allowed vlan 20,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet1/2
+ description Downlink-a-ASW-A4
+ switchport trunk allowed vlan 20,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet1/3
+ description Downlink-a-ASW-A5
+ switchport trunk allowed vlan 30,40,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet2/0
+ description Downlink-a-ASW-A6
+ switchport trunk allowed vlan 50,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet2/1
+ description Downlink-a-SW-DC1
+ switchport trunk allowed vlan 60,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet2/2
+ description Downlink-a-SW-DC2
+ switchport trunk allowed vlan 60,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ switchport nonegotiate
+ spanning-tree guard root
+!
+interface Ethernet2/3
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet3/0
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet3/1
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet3/2
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Ethernet3/3
+ description SIN-USO
+ switchport access vlan 666
+ switchport mode access
+ shutdown
+!
+interface Vlan10
+ description Call Center
+ ip address 172.16.0.2 255.255.248.0
+ ip access-group ACL-VLAN10-IN in
+ ip helper-address 172.16.24.11
+ standby version 2
+ standby 10 ip 172.16.0.1
+ standby 10 priority 110
+ standby 10 preempt delay minimum 30
+ standby 10 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 10 name HSRP-V10
+ standby 10 track 1 decrement 20
+!
+interface Vlan15
+ description Voz IP
+ ip address 172.16.8.2 255.255.248.0
+ ip access-group ACL-VLAN15-IN in
+ ip helper-address 172.16.24.11
+ standby version 2
+ standby 15 ip 172.16.8.1
+ standby 15 preempt delay minimum 30
+ standby 15 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 15 name HSRP-V15
+ standby 15 track 1 decrement 20
+!
+interface Vlan20
+ description Ventas
+ ip address 172.16.16.2 255.255.252.0
+ ip access-group ACL-VLAN20-IN in
+ ip helper-address 172.16.24.11
+ standby version 2
+ standby 20 ip 172.16.16.1
+ standby 20 priority 110
+ standby 20 preempt delay minimum 30
+ standby 20 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 20 name HSRP-V20
+ standby 20 track 1 decrement 20
+!
+interface Vlan30
+ description Administracion y Finanzas
+ ip address 172.16.20.2 255.255.254.0
+ ip access-group ACL-VLAN30-IN in
+ ip helper-address 172.16.24.11
+ standby version 2
+ standby 30 ip 172.16.20.1
+ standby 30 preempt delay minimum 30
+ standby 30 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 30 name HSRP-V30
+ standby 30 track 1 decrement 20
+!
+interface Vlan40
+ description Gerencia y RR. HH.
+ ip address 172.16.22.2 255.255.255.0
+ ip access-group ACL-VLAN40-IN in
+ ip helper-address 172.16.24.11
+ standby version 2
+ standby 40 ip 172.16.22.1
+ standby 40 priority 110
+ standby 40 preempt delay minimum 30
+ standby 40 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 40 name HSRP-V40
+ standby 40 track 1 decrement 20
+!
+interface Vlan50
+ description Tecnologia (TI)
+ ip address 172.16.23.2 255.255.255.0
+ ip access-group ACL-VLAN50-IN in
+ ip helper-address 172.16.24.11
+ standby version 2
+ standby 50 ip 172.16.23.1
+ standby 50 preempt delay minimum 30
+ standby 50 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 50 name HSRP-V50
+ standby 50 track 1 decrement 20
+!
+interface Vlan60
+ description Servidores
+ ip address 172.16.24.2 255.255.255.192
+ ip access-group ACL-SERVERS-IN in
+ standby version 2
+ standby 60 ip 172.16.24.1
+ standby 60 priority 110
+ standby 60 preempt delay minimum 30
+ standby 60 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 60 name HSRP-V60
+ standby 60 track 1 decrement 20
+!
+interface Vlan99
+ description Gestion
+ ip address 172.16.24.66 255.255.255.224
+ standby version 2
+ standby 99 ip 172.16.24.65
+ standby 99 priority 110
+ standby 99 preempt delay minimum 30
+ standby 99 authentication md5 key-string 7 <CLAVE_CIFRADA>
+ standby 99 name HSRP-V99
+ standby 99 track 1 decrement 20
+ ip ospf message-digest-key 1 md5 7 <CLAVE_CIFRADA>
+!
+router ospf 1
+ router-id 1.1.1.2
+ auto-cost reference-bandwidth 10000
+ area 0 authentication message-digest
+ passive-interface default
+ no passive-interface Ethernet0/0
+ no passive-interface Vlan99
+ network 1.1.1.2 0.0.0.0 area 0
+ network 172.16.0.0 0.0.31.255 area 0
+!
+ip forward-protocol nd
+!
+no ip http server
+no ip http secure-server
+!
+ip ssh time-out 60
+ip ssh version 2
+!
+ip access-list standard ACL-VTY
+ permit 172.16.24.15
+ permit 172.16.23.0 0.0.0.255
+ permit 172.16.24.64 0.0.0.31
+ permit 172.16.46.0 0.0.0.255
+ permit 172.16.47.0 0.0.0.31
+ permit 172.16.49.128 0.0.0.31
+ permit 172.16.49.160 0.0.0.15
+ permit 172.16.250.0 0.0.0.7
+ deny   any log
+!
+ip access-list extended ACL-SERVERS-IN
+ permit udp any any eq bootps
+ permit udp any any eq bootpc
+ permit icmp any any
+ permit udp any host 224.0.0.102 eq 1985
+ permit tcp any any established
+ permit udp any eq domain any
+ permit udp any eq ntp any
+ permit udp any eq bootps any
+ permit udp any eq tftp any
+ permit udp any eq snmp any
+ permit udp host 172.16.24.14 eq 1812 any
+ permit udp host 172.16.24.14 eq 1813 any
+ permit tcp host 172.16.24.15 any eq 22
+ permit udp host 172.16.24.15 any eq snmp
+ permit icmp any any echo-reply
+ permit icmp any any unreachable
+ permit icmp any any time-exceeded
+ permit ip 172.16.24.0 0.0.0.63 172.16.24.0 0.0.0.63
+ deny   ip any any log
+ip access-list extended ACL-VLAN10-IN
+ permit udp any eq bootpc any eq bootps
+ permit udp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.12 eq www
+ permit tcp any host 172.16.24.12 eq 443
+ permit tcp any host 172.16.24.13 eq smtp
+ permit tcp any host 172.16.24.13 eq 587
+ permit tcp any host 172.16.24.13 eq pop3
+ permit tcp any host 172.16.24.13 eq 143
+ permit udp any host 172.16.24.15 eq ntp
+ deny   ip any 172.16.24.0 0.0.0.63 log
+ deny   ip any 172.16.24.64 0.0.0.31 log
+ deny   ip any 172.16.47.0 0.0.0.31 log
+ deny   ip any 172.16.49.160 0.0.0.15 log
+ deny   ip any 172.16.20.0 0.0.1.255
+ deny   ip any 172.16.44.0 0.0.1.255
+ deny   ip any 172.16.22.0 0.0.0.255
+ deny   ip any 172.16.23.0 0.0.0.255
+ deny   ip any 172.16.46.0 0.0.0.255
+ deny   ip any 172.16.49.128 0.0.0.31
+ deny   ip any 172.16.48.0 0.0.0.255
+ permit ip any any
+ip access-list extended ACL-VLAN15-IN
+ permit udp any eq bootpc any eq bootps
+ permit udp any host 224.0.0.102 eq 1985
+ permit udp any host 172.16.24.10 eq domain
+ permit udp any host 172.16.24.15 eq ntp
+ permit udp any host 172.16.24.15 eq tftp
+ permit ip 172.16.8.0 0.0.7.255 172.16.8.0 0.0.7.255
+ permit ip 172.16.8.0 0.0.7.255 172.16.36.0 0.0.3.255
+ deny   ip any any log
+ip access-list extended ACL-VLAN20-IN
+ permit udp any eq bootpc any eq bootps
+ permit udp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.12 eq www
+ permit tcp any host 172.16.24.12 eq 443
+ permit tcp any host 172.16.24.13 eq smtp
+ permit tcp any host 172.16.24.13 eq 587
+ permit tcp any host 172.16.24.13 eq pop3
+ permit tcp any host 172.16.24.13 eq 143
+ permit udp any host 172.16.24.15 eq ntp
+ deny   ip any 172.16.24.0 0.0.0.63 log
+ deny   ip any 172.16.24.64 0.0.0.31 log
+ deny   ip any 172.16.47.0 0.0.0.31 log
+ deny   ip any 172.16.49.160 0.0.0.15 log
+ deny   ip any 172.16.20.0 0.0.1.255
+ deny   ip any 172.16.44.0 0.0.1.255
+ deny   ip any 172.16.22.0 0.0.0.255
+ deny   ip any 172.16.23.0 0.0.0.255
+ deny   ip any 172.16.46.0 0.0.0.255
+ deny   ip any 172.16.49.128 0.0.0.31
+ deny   ip any 172.16.48.0 0.0.0.255
+ permit ip any any
+ip access-list extended ACL-VLAN30-IN
+ permit udp any eq bootpc any eq bootps
+ permit udp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.12 eq www
+ permit tcp any host 172.16.24.12 eq 443
+ permit tcp any host 172.16.24.13 eq smtp
+ permit tcp any host 172.16.24.13 eq 587
+ permit tcp any host 172.16.24.13 eq pop3
+ permit tcp any host 172.16.24.13 eq 143
+ permit udp any host 172.16.24.15 eq ntp
+ deny   ip any 172.16.24.0 0.0.0.63 log
+ deny   ip any 172.16.24.64 0.0.0.31 log
+ deny   ip any 172.16.47.0 0.0.0.31 log
+ deny   ip any 172.16.49.160 0.0.0.15 log
+ deny   ip any 172.16.23.0 0.0.0.255
+ deny   ip any 172.16.46.0 0.0.0.255
+ deny   ip any 172.16.49.128 0.0.0.31
+ permit ip any any
+ip access-list extended ACL-VLAN40-IN
+ permit udp any eq bootpc any eq bootps
+ permit udp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.10 eq domain
+ permit tcp any host 172.16.24.12 eq www
+ permit tcp any host 172.16.24.12 eq 443
+ permit tcp any host 172.16.24.13 eq smtp
+ permit tcp any host 172.16.24.13 eq 587
+ permit tcp any host 172.16.24.13 eq pop3
+ permit tcp any host 172.16.24.13 eq 143
+ permit udp any host 172.16.24.15 eq ntp
+ deny   ip any 172.16.24.0 0.0.0.63 log
+ deny   ip any 172.16.24.64 0.0.0.31 log
+ deny   ip any 172.16.47.0 0.0.0.31 log
+ deny   ip any 172.16.49.160 0.0.0.15 log
+ deny   ip any 172.16.23.0 0.0.0.255
+ deny   ip any 172.16.46.0 0.0.0.255
+ deny   ip any 172.16.49.128 0.0.0.31
+ permit ip any any
+ip access-list extended ACL-VLAN50-IN
+ permit udp any eq bootpc any eq bootps
+ permit ip any any
+!
+ip radius source-interface Vlan99
+logging source-interface Vlan99
+logging host 172.16.24.15
+!
+!
+snmp-server group G-NOC v3 priv read V-ALL
+snmp-server view V-ALL iso included
+snmp-server location DSW1-HQ
+snmp-server contact ti@eimytech.com.do
+snmp-server host 172.16.24.15 version 3 priv noc
+!
+!
+radius server RADIUS-HQ
+ address ipv4 172.16.24.14 auth-port 1812 acct-port 1813
+ key 7 <CLAVE_CIFRADA>
+!
+!
+control-plane
+!
+banner motd ^C
+ACCESO RESTRINGIDO. Equipo de Eimy Tech RD. El acceso no autorizado esta prohibido y es monitoreado.
+^C
+!
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication CON-LOCAL
+line aux 0
+line vty 0 4
+ access-class ACL-VTY in
+ exec-timeout 5 0
+ logging synchronous
+ transport input ssh
+!
+ntp server 172.16.24.15
+!
+end
